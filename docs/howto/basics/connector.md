@@ -83,6 +83,49 @@ procrastinate.PsycopgConnector(
 Note that the specifics of the arguments depend on the connector you are using.
 Please refer to the documentation of the connector you are using for more details.
 
+### Credentials that expire
+
+A worker's connection pool is long-lived: it opens new connections for as long as
+the process runs, and it will reuse whatever connection parameters it was given.
+If your password is short-lived — an AWS RDS IAM authentication token, a HashiCorp
+Vault dynamic secret, or anything else that is minted on demand and expires — then
+passing a plain dictionary freezes a credential that will later be rejected.
+
+Note that already-open connections are not affected: expiry only applies when a
+connection is opened. The failure therefore appears some time after startup, when
+the pool replaces a connection (see `max_lifetime`).
+
+From psycopg_pool 3.3.0, `kwargs` (and `conninfo`) may be a callable, which is
+called again on every connection attempt:
+
+```
+import procrastinate
+
+def connection_kwargs():
+    return {
+        "dbname": "dbname",
+        "user": "user",
+        "host": "host",
+        "password": generate_auth_token(),  # called for every new connection
+    }
+
+procrastinate.PsycopgConnector(kwargs=connection_kwargs)
+```
+
+An async callable works too. The same applies to {py:class}`SyncPsycopgConnector`.
+
+:::{note}
+The callable is invoked once per connection attempt, including when the pool opens
+several connections at once, so it should be cheap and thread-safe. Signing an IAM
+token is a local operation, but if yours involves a network call, cache it and
+refresh it shortly before expiry.
+:::
+
+Under Django, `get_worker_connector()` does this for you: the connection parameters
+are read from your `DATABASES` setting on every connection attempt, so a database
+backend that mints a token in `get_connection_params()` keeps working. See
+{doc}`../django/scripts`.
+
 ### Other arguments
 
 Apart from connection parameters, the {py:class}`PsycopgConnector` can handle all the
