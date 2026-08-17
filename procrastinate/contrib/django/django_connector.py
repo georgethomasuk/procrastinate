@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import functools
 from collections.abc import Generator, Iterable
 from typing import (
     TYPE_CHECKING,
@@ -159,6 +160,11 @@ class DjangoConnector(connector.BaseAsyncConnector):
         The type of connector returned is a `PsycopgConnector` if psycopg3 is installed,
         otherwise an `AiopgConnector`.
 
+        With psycopg3 and psycopg_pool 3.3.0+, the connection parameters are read
+        from the Django database settings on every connection attempt rather than
+        once at worker startup, so that credentials with a limited lifetime stay
+        valid for the life of the worker.
+
         Returns
         -------
         :
@@ -171,9 +177,13 @@ class DjangoConnector(connector.BaseAsyncConnector):
         ):
             from procrastinate import psycopg_connector
 
-            return psycopg_connector.PsycopgConnector(
-                kwargs=utils.connector_params(alias)
-            )
+            pool_kwargs: Any
+            if psycopg_connector.SUPPORTS_CALLABLE_POOL_PARAMS:
+                pool_kwargs = functools.partial(utils.connector_params, alias)
+            else:
+                pool_kwargs = utils.connector_params(alias)
+
+            return psycopg_connector.PsycopgConnector(kwargs=pool_kwargs)
         if utils.package_is_installed("aiopg"):
             from procrastinate.contrib.aiopg import aiopg_connector
 

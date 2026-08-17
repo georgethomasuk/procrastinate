@@ -7,6 +7,7 @@ import procrastinate.contrib.django
 from procrastinate import exceptions, psycopg_connector
 from procrastinate.contrib.aiopg import aiopg_connector
 from procrastinate.contrib.django import django_connector as django_connector_module
+from procrastinate.contrib.django import utils
 
 
 @pytest.fixture
@@ -124,6 +125,40 @@ async def test_get_worker_connector(installed, type, django_connector, mocker):
         assert await connector.execute_query_one_async("SELECT 1 as x") == {"x": 1}
     finally:
         await connector.close_async()
+
+
+async def test_get_worker_connector__params_resolved_per_connection(
+    django_connector, mocker
+):
+    """
+    Connection parameters are re-read on every connection attempt, so that a
+    credential with a limited lifetime is not frozen at worker startup.
+    """
+    params = iter([{"password": "first"}, {"password": "second"}])
+    mocker.patch(
+        "procrastinate.contrib.django.utils.connector_params",
+        side_effect=lambda alias: next(params),
+    )
+
+    connector = django_connector.get_worker_connector()
+    kwargs = connector._pool_args["kwargs"]
+
+    assert callable(kwargs)
+    assert kwargs() == {"password": "first"}
+    assert kwargs() == {"password": "second"}
+
+
+async def test_get_worker_connector__params_frozen_on_old_psycopg_pool(
+    django_connector, mocker
+):
+    """psycopg_pool < 3.3.0 doesn't accept callables, so pass a plain dict."""
+    mocker.patch.object(psycopg_connector, "SUPPORTS_CALLABLE_POOL_PARAMS", False)
+
+    connector = django_connector.get_worker_connector()
+    kwargs = connector._pool_args["kwargs"]
+
+    assert not callable(kwargs)
+    assert kwargs == utils.connector_params("default")
 
 
 async def test_get_worker_connector__error(django_connector, mocker):

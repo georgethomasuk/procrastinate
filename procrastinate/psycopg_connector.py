@@ -45,6 +45,13 @@ else:
 
 logger = logging.getLogger(__name__)
 
+# psycopg_pool 3.3.0 accepts `conninfo` and `kwargs` as callables, re-resolved on
+# every connection attempt.
+# In case version cannot be detected, assume recent psycopg_pool.
+SUPPORTS_CALLABLE_POOL_PARAMS = not psycopg_pool_version or (
+    psycopg_pool_version >= packaging.version.Version("3.3.0")
+)
+
 
 @utils.async_context_decorator
 async def wrap_exceptions() -> AsyncGenerator[None, None]:
@@ -289,11 +296,7 @@ class PsycopgConnector(connector.BaseAsyncConnector):
     ) -> AsyncGenerator[psycopg.AsyncConnection]:
         configure = self._pool_args.get("configure")
 
-        if (
-            # In case version cannot be detected, assume recent psycopg_pool.
-            not psycopg_pool_version
-            or psycopg_pool_version >= packaging.version.Version("3.3.0")
-        ):
+        if SUPPORTS_CALLABLE_POOL_PARAMS:
             conninfo: str = await self.pool._resolve_conninfo()  # pyright: ignore[reportPrivateUsage]
             kwargs: dict[str, Any] = await self.pool._resolve_kwargs()  # pyright: ignore[reportPrivateUsage]
         else:
